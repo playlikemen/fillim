@@ -168,3 +168,31 @@
   background: #fbf4f1;
   cursor: ew-resize;
 }
+
+/* AI Director replies (Markdown.tsx) */
+.fillim-md p { margin: 0; }
+.fillim-md .fillim-md-code {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.86em;
+  padding: 0.08em 0.36em;
+  border-radius: 4px;
+  background: rgba(25, 25, 24, 0.07);
+  color: #191918;
+}
+.fillim-md .fillim-md-filmlink { cursor: pointer; color: #075d5b; background: rgba(8, 119, 116, 0.1); }
+.fillim-md .fillim-md-filmlink:hover { background: rgba(8, 119, 116, 0.2); }
+.fillim-md .fillim-md-link { color: #075d5b; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.fillim-md .fillim-md-link:hover { color: #193885; }
+.fillim-md .fillim-md-pre {
+  border-radius: 8px;
+  background: #191918;
+  color: #f6eae6;
+  overflow: hidden;
+}
+.fillim-md .fillim-md-pre pre {
+  margin: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}

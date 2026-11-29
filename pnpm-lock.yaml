@@ -122,6 +122,9 @@ importers:
 
   packages/openfilm:
     dependencies:
+      '@anthropic-ai/sdk':
+        specifier: 0.129.0
+        version: 0.129.0(zod@4.6.6)
       '@mediapipe/tasks-vision':
         specifier: 1.2.2
         version: 1.2.2

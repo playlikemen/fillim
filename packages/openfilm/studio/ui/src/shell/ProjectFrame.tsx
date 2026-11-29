@@ -384,6 +384,7 @@ export function useProjectFrame(projectId: string) {
   const slotRefs = React.useMemo(() => ({ over: setSlotOver, overLibrary: setSlotOverLibrary }), []);
 
   return {
+    openLink: (link: string) => openLink.current(link),
     projectId, toast, showToast, slots, slotRefs,
     loaded, setLoaded, failure: read.failure, firstRead: read.firstRead, adoptFilm: read.adoptFilm, readFilm: read.readFilm, listFiles: read.listFiles,
     filesTick, rawListing, facts, probeMedia, proxies, onUndecoded, prefsTick, folder, mediaSources, listing,
@@ -447,6 +448,7 @@ export function ProjectFrame({ projectId }: { projectId: string }) {
                 void state.readFilm();
                 void state.listFiles();
               }}
+              onOpenLink={state.openLink}
             />
           )}
         </div>

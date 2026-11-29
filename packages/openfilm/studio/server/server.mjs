@@ -80,7 +80,7 @@ import { captionTrackRoutes } from './caption-tracks.mjs';
 import { binDelete, binList, binRestore, recycle } from './recycle-bin.mjs';
 import { closeDb, deleteOwnedProject, ensureSchema, ensureUser, getProjectOwner, getUserProfile, listOwnedProjects, recordUsage, renameOwnedProject, touchOwnedProject, upsertOwnedProject } from './saas/db.mjs';
 import { fetchUpstreamSession, proxyNeonAuth, resolveSaasUser, saasEnabled, saasSetCookieHeader, safeUserDir, signSaasCookieValue, verifyNeonJwt } from './saas/auth.mjs';
-import { aiChatConfigured, loadChatHistory, runProjectDirectorChat, saveChatHistory } from './saas/chat.mjs';
+import { aiChatConfigured, loadChatHistory, runProjectDirectorChat, saveChatHistory, undoDirectorTurn } from './saas/chat.mjs';
 import { billingEnabled, createOrder, handleWebhook, publicPlans, readRaw, verifyPayment } from './saas/payments.mjs';
 import { allowProjectSkill, appIconIn, revocationOf, revokedNow, skillFiles, commandsIn, coreSkills, elementIn, keeps, listSkills, offeredSkills, ownSkills, pluginRuns, projectSkillAllowed, pluginWrites, removeSkill, setPluginRuns, setPluginWrites, setSkillCover, setSkillOn, skillOrigins, skillsOff, thisPlatform } from '../../src/skills.mjs';
 import { startPluginPages } from './plugin-pages.mjs';
@@ -1301,28 +1301,69 @@ export async function startStudio({ port = 4747, key, openBrowser = systemBrowse
         return json(res, 200, { messages: [] });
       }
       if (req.method === 'POST') {
-        const body = /** @type {{ prompt?: string } | null} */ (await readJson(req).catch(() => null));
+        const body = /** @type {{ prompt?: string, action?: string, turnId?: string } | null} */ (await readJson(req).catch(() => null));
+        const emitFilm = (/** @type {string[]} */ changed) => {
+          const rev = Date.now().toString(36);
+          if (changed.some((p) => p === 'film.html' || p.endsWith('.html') || p.endsWith('.css') || p.endsWith('.js'))) {
+            watchers.emit(project.path, { type: 'film', rev });
+          }
+          watchers.emit(project.path, { type: 'files' });
+        };
+        /* undo: every file one Director turn changed goes back to how it was before that turn */
+        if (body?.action === 'undo') {
+          try {
+            const undone = undoDirectorTurn(project.path, String(body.turnId ?? ''));
+            if (undone.restored.length) emitFilm(undone.restored);
+            return json(res, 200, undone);
+          } catch (err) {
+            throw new HttpError(400, err instanceof Error ? err.message : 'Could not undo that turn.');
+          }
+        }
+        if (!aiChatConfigured()) throw new HttpError(503, 'AI Director is not configured on this server.');
+        if (saasUser) {
+          const profile = await getUserProfile(saasUser.id).catch(() => null);
+          if (profile && Number(/** @type {Record<string, any>} */ (profile).credits_remaining) <= 0) {
+            throw new HttpError(402, 'You are out of credits. Upgrade your plan to keep directing.', { code: 'no-credits' });
+          }
+        }
+        const streaming = String(req.headers.accept ?? '').includes('text/event-stream');
+        const abort = new AbortController();
+        /* the person pressed Stop, or closed the tab: stop the model and the tool loop */
+        res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+        /** @param {string} event @param {unknown} data */
+        const send = (event, data) => { if (!res.writableEnded && !res.destroyed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+        if (streaming) {
+          res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no', connection: 'keep-alive' });
+          send('status', { type: 'status', text: 'Starting' });
+        }
+        const keepAlive = streaming ? setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000) : null;
         try {
           const result = await runProjectDirectorChat({
             project,
             prompt: String(body?.prompt ?? ''),
-            onFilesChanged: (changed) => {
-              const rev = Date.now().toString(36);
-              if (changed.some((p) => p === 'film.html' || p.endsWith('.html'))) {
-                watchers.emit(project.path, { type: 'film', rev });
-              }
-              watchers.emit(project.path, { type: 'files' });
-            },
+            signal: abort.signal,
+            onFilesChanged: emitFilm,
+            onEvent: streaming ? (e) => send(e.type, e) : undefined,
           });
-          if (saasUser) {
+          /* a request that failed before doing anything costs nothing */
+          if (saasUser && !(result.failed && result.changedFiles.length === 0)) {
             await recordUsage(saasUser.id, 'ai.director', project.id, -1, {
               model: result.model,
               changedCount: result.changedFiles.length,
+              inputTokens: result.usage.input,
+              outputTokens: result.usage.output,
+              cacheReadTokens: result.usage.cacheRead,
+              stopped: result.stopped,
             }).catch(() => {});
           }
+          if (streaming) { send('done', result); res.end(); return; }
           return json(res, 200, result);
         } catch (err) {
-          throw new HttpError(502, err instanceof Error ? err.message : 'AI Director request failed.');
+          const message = err instanceof Error ? err.message : 'AI Director request failed.';
+          if (streaming) { send('error', { message }); res.end(); return; }
+          throw new HttpError(502, message);
+        } finally {
+          if (keepAlive) clearInterval(keepAlive);
         }
       }
     }
